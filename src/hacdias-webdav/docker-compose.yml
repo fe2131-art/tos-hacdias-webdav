@@ -1,0 +1,238 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official hacdias WebDAV
+    # image (hacdias/webdav on
+    # Docker Hub, the project's
+    # own image per its README),
+    # version-pinned to the
+    # v6.0.0 tag for amd64 and
+    # arm64 (verified from the
+    # registry manifest), not
+    # latest. The image is
+    # bundled unmodified.
+    # hacdias WebDAV is MIT
+    # licensed, bundled
+    # dependencies under their
+    # own licences, and the
+    # hacdias and WebDAV names
+    # belong to their owners
+    # (see the .lang, disclosed
+    # in all 26 languages). It
+    # is a WebDAV file server
+    # in one container on this
+    # one port: connect any
+    # WebDAV client to
+    # http://<NAS>:18437/ with
+    # the generated admin
+    # account (below). No
+    # external database is
+    # used: files, the server
+    # configuration and the
+    # generated credentials all
+    # live in the TOS app data
+    # folder (below).
+    image: hacdias/webdav:v6.0.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS app data folder is
+    # mounted at /data. Inside
+    # it, files/ is the folder
+    # served over WebDAV,
+    # config.yml is the server
+    # configuration (bcrypt
+    # password hash only) and
+    # credentials.txt holds the
+    # generated first-start
+    # admin password in plain
+    # text (mode 600). BACK UP
+    # the data folder and keep
+    # it private: anyone who
+    # can read it can read all
+    # served files and the
+    # admin password. Deleting
+    # the app data folder
+    # deletes all files and
+    # credentials (privacy
+    # disclosed in all 26
+    # languages).
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    # WebDAV port only (6065
+    # inside the container):
+    # clients connect to
+    # http://<NAS>:18437/.
+    # Authentication is basic
+    # auth with the generated
+    # admin account; there is
+    # no unauthenticated file
+    # access (only the
+    # /__webdav__/health probe
+    # answers without auth).
+    # The traffic is plain
+    # HTTP, unencrypted on the
+    # LAN: the password and
+    # file contents cross the
+    # LAN in plain text, so use
+    # it only on a trusted LAN
+    # (or behind a VPN /
+    # authenticating HTTPS
+    # reverse proxy) and never
+    # expose it to the
+    # internet (see the .lang,
+    # disclosed in all 26
+    # languages). Only this one
+    # host port is published.
+    ports:
+      - "18437:6065"
+    # No credential is packaged
+    # and none is set here: the
+    # wrapper below generates
+    # the admin password on
+    # first start.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+    user: "0:0"
+    # Root is explicit for the
+    # wrapper only. The
+    # official image runs as
+    # uid/gid 1000 and needs a
+    # configuration file before
+    # it can start at all, and
+    # the TOS app data folder
+    # may not be writable by
+    # uid 1000 on first start.
+    # The wrapper therefore
+    # starts as root, creates
+    # files/, generates the
+    # configuration and
+    # credentials on first
+    # start, chowns them to
+    # 1000:1000, then drops
+    # privileges with the
+    # image's own busybox chpst
+    # (-u 1000:1000; busybox
+    # chroot/setpriv in this
+    # image cannot set uid,
+    # verified live) and the
+    # server
+    # itself runs as the
+    # unprivileged uid 1000.
+    # This root exemption is
+    # disclosed in the .lang in
+    # all 26 languages.
+    # No credential is
+    # packaged. On first start
+    # (no config.yml yet) the
+    # wrapper generates a
+    # random admin password
+    # (48 hex chars), stores it
+    # in credentials.txt in the
+    # TOS app data folder (mode
+    # 600, read it there to log
+    # in as user "admin") and
+    # writes config.yml with
+    # only the bcrypt hash of
+    # that password (generated
+    # by the image's own
+    # "webdav bcrypt" command,
+    # password passed on
+    # stdin). The password is
+    # not printed to the
+    # container log. On later
+    # starts config.yml is kept
+    # as-is, so the password
+    # survives restarts
+    # (verified live). If you
+    # edit config.yml to change
+    # the password or add
+    # users, credentials.txt
+    # becomes a stale record:
+    # update or delete it
+    # yourself. To reset the
+    # admin password, stop the
+    # app, delete config.yml
+    # (and credentials.txt) in
+    # the app data folder and
+    # start it again; a new
+    # random password is
+    # generated and served
+    # files are kept.
+    # The served folder is
+    # files/ inside the app
+    # data folder, so
+    # config.yml and
+    # credentials.txt are NOT
+    # reachable over WebDAV.
+    # The admin user has CRUD
+    # (create, read, update,
+    # delete) permission and
+    # the HTML directory
+    # listing is enabled for
+    # browsers. CORS is left
+    # disabled and TLS is not
+    # configured (plain HTTP,
+    # see above).
+    # Third-party API
+    # disclosure: this package
+    # makes no third-party API
+    # calls and sends no data
+    # off the NAS; no telemetry
+    # or analytics is sent.
+    # This is disclosed in the
+    # .lang in all 26
+    # languages.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /data/files
+        if [ ! -f /data/config.yml ]; then
+          umask 077
+          PW=$$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          HASH=$$(printf '%s\n' "$$PW" | webdav bcrypt)
+          printf 'username=admin\npassword: %s\n' "$$PW" > /data/credentials.txt
+          chmod 600 /data/credentials.txt
+          cat > /data/config.yml <<EOF
+        address: 0.0.0.0
+        port: 6065
+        directory: /data/files
+        permissions: CRUD
+        listing:
+          enabled: true
+        users:
+          - username: admin
+            password: "{bcrypt}$$HASH"
+        EOF
+          chmod 600 /data/config.yml
+          unset PW HASH
+        fi
+        chown 1000:1000 /data /data/files /data/config.yml
+        if [ -f /data/credentials.txt ]; then
+          chown 1000:1000 /data/credentials.txt
+        fi
+        exec chpst -u 1000:1000 /bin/webdav -c /data/config.yml
+    healthcheck:
+      # Probe of the upstream
+      # health endpoint with the
+      # image's own busybox wget
+      # (the same probe the
+      # official image declares;
+      # it answers 200 without
+      # authentication). Proxy
+      # variables are unset first
+      # so the probe always goes
+      # directly to loopback.
+      test: ["CMD-SHELL", "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; wget -q -O /dev/null http://127.0.0.1:6065/__webdav__/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+x-app-meta:
+  web:
+    port: 18437
+    protocol: http
