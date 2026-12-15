@@ -94,35 +94,15 @@ services:
     environment:
       - TZ=${TZ:-Asia/Shanghai}
       - no_proxy=127.0.0.1,localhost
-    user: "0:0"
-    # Root is explicit for the
-    # wrapper only. The
-    # official image runs as
-    # uid/gid 1000 and needs a
-    # configuration file before
-    # it can start at all, and
-    # the TOS app data folder
-    # may not be writable by
-    # uid 1000 on first start.
-    # The wrapper therefore
-    # starts as root, creates
-    # files/, generates the
-    # configuration and
-    # credentials on first
-    # start, chowns them to
-    # 1000:1000, then drops
-    # privileges with the
-    # image's own busybox chpst
-    # (-u 1000:1000; busybox
-    # chroot/setpriv in this
-    # image cannot set uid,
-    # verified live) and the
-    # server
-    # itself runs as the
-    # unprivileged uid 1000.
-    # This root exemption is
-    # disclosed in the .lang in
-    # all 26 languages.
+    # V1 remediation 2026-12-15 (campaign batch B4): runs as
+    # uid/gid 1000, the UID the official image itself runs as.
+    # The TOS installer chowns the app data folder (/data) to
+    # this UID, so the wrapper no longer needs root to create
+    # files/, generate the configuration and credentials, or
+    # chown them; the chpst drop is removed and the server is
+    # execed directly as this user. (The old root-start note
+    # in the .lang is superseded by this change.)
+    user: "1000:1000"
     # No credential is
     # packaged. On first start
     # (no config.yml yet) the
@@ -210,11 +190,10 @@ services:
           chmod 600 /data/config.yml
           unset PW HASH
         fi
-        chown 1000:1000 /data /data/files /data/config.yml
-        if [ -f /data/credentials.txt ]; then
-          chown 1000:1000 /data/credentials.txt
-        fi
-        exec chpst -u 1000:1000 /bin/webdav -c /data/config.yml
+        # Runs as uid 1000 already (user: above); the old chown
+        # and chpst drop are removed. Files are created by this
+        # user, so they are already owned by 1000.
+        exec /bin/webdav -c /data/config.yml
     healthcheck:
       # Probe of the upstream
       # health endpoint with the
